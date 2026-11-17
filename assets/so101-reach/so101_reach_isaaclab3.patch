@@ -1,0 +1,204 @@
+diff --git a/source/isaaclab_tasks/isaaclab_tasks/contrib/reach/config/so101/__init__.py b/source/isaaclab_tasks/isaaclab_tasks/contrib/reach/config/so101/__init__.py
+new file mode 100644
+index 0000000..3790669
+--- /dev/null
++++ b/source/isaaclab_tasks/isaaclab_tasks/contrib/reach/config/so101/__init__.py
+@@ -0,0 +1,25 @@
++# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
++# All rights reserved.
++#
++# SPDX-License-Identifier: BSD-3-Clause
++
++"""SO-101 reach environment (position only).
++
++Ported from isaac_so_arm101 v1.2.0 (Isaac Lab 2.3) to Isaac Lab 3.0, using the official
++SO-101 asset shipped with Isaac Lab 3.0 (:obj:`isaaclab_assets.robots.so101.SO101_CFG`).
++"""
++
++import gymnasium as gym
++
++from . import agents
++
++gym.register(
++    id="IsaacContrib-Reach-SO101",
++    entry_point="isaaclab.envs:ManagerBasedRLEnv",
++    disable_env_checker=True,
++    kwargs={
++        "env_cfg_entry_point": f"{__name__}.joint_pos_env_cfg:SO101ReachEnvCfg",
++        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:SO101ReachPPORunnerCfg",
++        "default_agent": "rsl_rl",
++    },
++)
+diff --git a/source/isaaclab_tasks/isaaclab_tasks/contrib/reach/config/so101/agents/__init__.py b/source/isaaclab_tasks/isaaclab_tasks/contrib/reach/config/so101/agents/__init__.py
+new file mode 100644
+index 0000000..461281f
+--- /dev/null
++++ b/source/isaaclab_tasks/isaaclab_tasks/contrib/reach/config/so101/agents/__init__.py
+@@ -0,0 +1,5 @@
++# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
++# All rights reserved.
++#
++# SPDX-License-Identifier: BSD-3-Clause
++
+diff --git a/source/isaaclab_tasks/isaaclab_tasks/contrib/reach/config/so101/agents/rsl_rl_ppo_cfg.py b/source/isaaclab_tasks/isaaclab_tasks/contrib/reach/config/so101/agents/rsl_rl_ppo_cfg.py
+new file mode 100644
+index 0000000..c350afd
+--- /dev/null
++++ b/source/isaaclab_tasks/isaaclab_tasks/contrib/reach/config/so101/agents/rsl_rl_ppo_cfg.py
+@@ -0,0 +1,44 @@
++# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
++# All rights reserved.
++#
++# SPDX-License-Identifier: BSD-3-Clause
++
++"""PPO settings for the SO-101 reach task (same values as isaac_so_arm101 v1.2.0)."""
++
++from isaaclab.utils import configclass
++
++from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
++
++
++@configclass
++class SO101ReachPPORunnerCfg(RslRlOnPolicyRunnerCfg):
++    num_steps_per_env = 24
++    max_iterations = 1000
++    save_interval = 50
++    experiment_name = "reach_so101"
++    run_name = ""
++    actor = RslRlMLPModelCfg(
++        hidden_dims=[64, 64],
++        activation="elu",
++        obs_normalization=False,
++        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0),
++    )
++    critic = RslRlMLPModelCfg(
++        hidden_dims=[64, 64],
++        activation="elu",
++        obs_normalization=False,
++    )
++    algorithm = RslRlPpoAlgorithmCfg(
++        value_loss_coef=1.0,
++        use_clipped_value_loss=True,
++        clip_param=0.2,
++        entropy_coef=0.001,
++        num_learning_epochs=8,
++        num_mini_batches=4,
++        learning_rate=1.0e-3,
++        schedule="adaptive",
++        gamma=0.99,
++        lam=0.95,
++        desired_kl=0.01,
++        max_grad_norm=1.0,
++    )
+diff --git a/source/isaaclab_tasks/isaaclab_tasks/contrib/reach/config/so101/joint_pos_env_cfg.py b/source/isaaclab_tasks/isaaclab_tasks/contrib/reach/config/so101/joint_pos_env_cfg.py
+new file mode 100644
+index 0000000..b616881
+--- /dev/null
++++ b/source/isaaclab_tasks/isaaclab_tasks/contrib/reach/config/so101/joint_pos_env_cfg.py
+@@ -0,0 +1,106 @@
++# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
++# All rights reserved.
++#
++# SPDX-License-Identifier: BSD-3-Clause
++
++"""SO-101 reach configuration with joint position control (position tracking only).
++
++Differences from the Isaac Lab 3.0 core reach task, chosen to match isaac_so_arm101 v1.2.0:
++
++* Robot: official SO-101 asset. The USD physics variant is selected per backend
++  (physx for PhysX, SysID physics for Newton), as in the official SO-101 tasks.
++* Rewards: orientation weight 0 (5-DOF arm), extra tanh position reward, no success bonus,
++  no action-magnitude penalty.
++* Terminations: time-out only.
++* Commands: target positions in the robot base frame, resampled every 5 s.
++
++Control rate is 30 Hz in both versions (3.0 core: dt 1/120 x decimation 4; 2.3 repo: dt 1/60 x 2).
++"""
++
++import isaaclab.envs.mdp as mdp
++from isaaclab.managers import RewardTermCfg as RewTerm
++from isaaclab.managers import SceneEntityCfg
++from isaaclab.utils import configclass, replace
++
++from isaaclab_tasks.core.reach.reach_env_cfg import ReachEnvCfg, RewardsCfg
++from isaaclab_tasks.utils import preset
++
++from isaaclab_assets.robots.so101 import SO101_CFG  # isort: skip
++
++# End-effector body. The official USD names it "gripper"; the isaac_so_arm101 URDF used "gripper_link".
++EE_BODY = "gripper(_link)?"
++
++
++@configclass
++class SO101ReachRewardsCfg(RewardsCfg):
++    """Core reach rewards plus the tanh position term used by isaac_so_arm101."""
++
++    end_effector_position_tracking_fine_grained = RewTerm(
++        func=mdp.position_command_error_tanh,
++        weight=0.1,
++        params={"asset_cfg": SceneEntityCfg("robot", body_names=[EE_BODY]), "std": 0.1, "command_name": "ee_pose"},
++    )
++    success: RewTerm | None = None
++    action_magnitude: RewTerm | None = None
++
++
++@configclass
++class SO101ReachEnvCfg(ReachEnvCfg):
++    """SO-101 reach (position only) with joint position control."""
++
++    rewards: SO101ReachRewardsCfg = SO101ReachRewardsCfg()
++
++    def __post_init__(self):
++        super().__post_init__()
++
++        # robot: face +X (over the table), initial pose of isaac_so_arm101
++        self.scene.robot = replace(
++            SO101_CFG,
++            prim_path="{ENV_REGEX_NS}/Robot",
++            init_state=replace(
++                SO101_CFG.init_state,
++                pos=(0.0, 0.0, 0.0),
++                rot=(0.0, 0.0, 2**-0.5, 2**-0.5),  # +90 deg about Z (xyzw)
++                joint_pos={
++                    "shoulder_pan": 0.0,
++                    "shoulder_lift": 0.0,
++                    "elbow_flex": 0.0,
++                    "wrist_flex": 1.57,
++                    "wrist_roll": 0.0,
++                    "gripper": 0.0,
++                },
++            ),
++            spawn=replace(
++                SO101_CFG.spawn,
++                variants={
++                    "Robot": "robot",
++                    "Sensor": "sensors",
++                    "Physics": preset(default="physics", isaacsim_physx="physx", physx="physx", newton_mjwarp="physics"),
++                },
++            ),
++        )
++        # move the table so the robot base sits on it (table top at z = 0, spans x = -0.1 .. 0.8)
++        self.scene.table.init_state.pos = (0.35, 0.0, -0.5)
++
++        # commands: same target box as isaac_so_arm101 (robot base frame; forward is -Y in the base frame)
++        self.commands.ee_pose.body_name = EE_BODY
++        self.commands.ee_pose.resampling_time_range = (5.0, 5.0)
++        self.commands.ee_pose.ranges.pos_x = (-0.1, 0.1)
++        self.commands.ee_pose.ranges.pos_y = (-0.25, -0.1)
++        self.commands.ee_pose.ranges.pos_z = (0.1, 0.3)
++        self.commands.ee_pose.ranges.roll = (0.0, 0.0)
++        self.commands.ee_pose.ranges.pitch = (0.0, 0.0)
++        self.commands.ee_pose.ranges.yaw = (0.0, 0.0)
++
++        # rewards
++        self.rewards.end_effector_position_tracking.params["asset_cfg"].body_names = [EE_BODY]
++        self.rewards.end_effector_orientation_tracking.params["asset_cfg"].body_names = [EE_BODY]
++        self.rewards.end_effector_orientation_tracking.weight = 0.0
++
++        # terminations: time-out only
++        self.terminations.success = None
++
++        # actions: all joints (incl. gripper), as in isaac_so_arm101
++        self.actions.arm_action = mdp.JointPositionActionCfg(
++            asset_name="robot", joint_names=[".*"], scale=0.5, use_default_offset=True
++        )
