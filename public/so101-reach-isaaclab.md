@@ -6,8 +6,8 @@ tags:
   - 強化学習
   - ロボットアーム
   - so101
-private: true
-updated_at: '2026-11-17T20:48:33+09:00'
+private: false
+updated_at: '2026-11-17T20:53:00+09:00'
 id: 8fb2436e24f1b30e4c22
 organization_url_name: null
 slide: false
