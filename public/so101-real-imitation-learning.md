@@ -1,27 +1,21 @@
 ---
-title: シミュレーションの次は実機：SO-101（組み立て済み）を RTX 4070 + LeRobot で模倣学習させるまで
+title: ついに実機を導入：SO-101（組み立て済み）を RTX 4070 + LeRobot で模倣学習させるまで
 tags:
   - LeRobot
   - SO-101
   - 模倣学習
   - ロボットアーム
   - RTX4070
-private: true
-updated_at: ''
-id: null
+private: false
+updated_at: '2026-12-14T07:30:49+09:00'
+id: 722dda02b936772e78da
 organization_url_name: null
 slide: false
 ignorePublish: false
+posting_campaign_uuid: null
+agreed_posting_campaign_term: false
 ---
 
-<!--
-下書きメモ（Qiita では表示されない）
-- 構成は brain-vault の projects/robotics-pivot/so101-実機-模倣学習.md「記事の構成案」の 1〜11 に合わせた（2026-12-05）
-- 「TODO」は実測値・スクリーンショット・動画を入れる場所。作業記録を書いたら、ここに転記する
-- ホスト名は ubuntu-host、ユーザー名は user に置き換える。スクリーンショットはすりガラス風にぼかす
-- --robot.id / --teleop.id に k1ns を含めると記事で置き換えが要る。実機でも k1ns を含まない名前（下の so101_follower / so101_leader）にしておくと楽
-- Obsidian の [[内部リンク]] や ![[画像]] は使わない（Qiita で壊れる）
--->
 
 # 1. はじめに
 
@@ -30,7 +24,7 @@ ignorePublish: false
 今回は、実機の SO-101 を使います。Hugging Face の LeRobot で、**人が操作した動きを真似させる学習（模倣学習）** を試しました。
 手順は「テレオペ → 収録 → 学習 → 評価」の順です。最後に、前回のシミュレーションでの強化学習と比べて、何が違ったかをまとめます。
 
-<!-- TODO: 完成した動きの GIF を 1 枚（評価の動画ができたら差し替える。それまでは so101_teleop.gif） -->
+![リーダー（黒）を手で動かすと、フォロワー（白）が同じように動く（テレオペ）](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/4472357/bdef37fb-4435-49ac-9cb8-69576f4ec5b9.gif)
 
 ## この記事でわかること
 
@@ -96,15 +90,13 @@ ignorePublish: false
 - ケーブルは天板の上を低く通し、関節の動く範囲にかからないようにしました
 - USB-C は 2 本とも PC の背面に直接差しました。USB-C はデータ用なので、電源は AC アダプターから別に取ります
 
-<!-- TODO: 設置した写真（IMG_3006〜3008 から選ぶ） -->
-
 壁との間が狭い配置ですが、この机ではこれが限界でした。これが後のキャリブレーションで効いてきます。
 
 # 4. セットアップ
 
 ## LeRobot を入れる
 
-母艦では、AI 関係のファイルを別ディスクの `/mnt/ai` にまとめているので、LeRobot もそこに置きます。システムの Python（apt で入れた 3.12.3）は使わず、uv で専用の仮想環境を作ります。
+AI 関係のプロジェクトは、1 つの作業フォルダ（できれば OS とは別のディスク）にまとめておくと、容量の管理やバックアップがしやすくなります。LeRobot もそこに置きます。以下、この作業フォルダを `$AI_ROOT` と書きます。システムの Python（apt で入れた 3.12.3）は使わず、uv で専用の仮想環境を作ります。
 2026 年 12 月時点の LeRobot は、Python 3.12 以上・PyTorch 2.10 以上が必要です。
 
 uv で入れる場合は、動画の読み書きに使う ffmpeg を apt で入れておきます。
@@ -113,17 +105,19 @@ uv で入れる場合は、動画の読み書きに使う ffmpeg を apt で入�
 sudo apt install ffmpeg
 ```
 
-LeRobot は、キャリブレーションと収録したデータセットを `HF_HOME` の下に保存します（未設定なら `~/.cache/huggingface`）。データセットは動画を含んで大きくなるので、LeRobot を使うときだけ `HF_HOME` を別ディスクに向ける `env.sh` を作りました。`~/.bashrc` は変えないので、ほかの環境には影響しません。
+LeRobot は、キャリブレーションと収録したデータセットを `HF_HOME` の下に保存します（未設定なら `~/.cache/huggingface`）。データセットは動画を含んで大きくなるので、LeRobot を使うときだけ `HF_HOME` を作業フォルダに向ける `env.sh` を作りました。`~/.bashrc` は変えないので、ほかの環境には影響しません。
 
-```bash:/mnt/ai/robotics/lerobot/env.sh
-# LeRobot 用。作業の始めに: source /mnt/ai/robotics/lerobot/env.sh
-export HF_HOME=/mnt/ai/cache/huggingface
-export UV_CACHE_DIR=/mnt/ai/.uv-cache
-source /mnt/ai/robotics/lerobot/.venv/bin/activate
+```bash:$AI_ROOT/robotics/lerobot/env.sh
+# LeRobot 用。作業の始めに、このファイルを source する
+export AI_ROOT=/path/to/ai   # 自分の作業フォルダに合わせる
+export HF_HOME=$AI_ROOT/cache/huggingface
+export UV_CACHE_DIR=$AI_ROOT/.uv-cache
+source $AI_ROOT/robotics/lerobot/.venv/bin/activate
 ```
 
 ```bash
-cd /mnt/ai/robotics/lerobot
+export AI_ROOT=/path/to/ai   # 自分の作業フォルダに合わせる
+mkdir -p $AI_ROOT/robotics/lerobot && cd $AI_ROOT/robotics/lerobot
 uv venv --python 3.12 --python-preference only-managed   # システムの Python ではなく uv が管理する 3.12 を使う
 source env.sh
 uv pip install "lerobot[core_scripts,feetech,training]==0.7.0"
@@ -232,8 +226,6 @@ lerobot-calibrate \
 1. 画面の図のとおり、真ん中の姿勢にして Enter を押す（土台は正面、上腕は真上、前腕は水平、手首は前腕と一直線）
 2. 肩の回転・肩の上下・肘・手首の上下・グリッパーを、それぞれ端から端まで動かして Enter を押す
 
-<!-- TODO: 真ん中の姿勢の図が出た画面（ウィンドウのタイトルをぼかす） -->
-
 キャリブレーション中はサーボの力が抜けているので、腕は自重で垂れます。真ん中の姿勢は手で支え、範囲もすべて手で動かします。自動では動きません。
 
 ### フォロワーは 5 回やり直した
@@ -278,8 +270,8 @@ elif self.motors[motor].norm_mode is MotorNormMode.DEGREES:
 
 キャリブレーションのファイルは、`HF_HOME` の下に保存されました。
 
-- フォロワー: `/mnt/ai/cache/huggingface/lerobot/calibration/robots/so_follower/so101_follower.json`
-- リーダー: `/mnt/ai/cache/huggingface/lerobot/calibration/teleoperators/so_leader/so101_leader.json`
+- フォロワー: `$AI_ROOT/cache/huggingface/lerobot/calibration/robots/so_follower/so101_follower.json`
+- リーダー: `$AI_ROOT/cache/huggingface/lerobot/calibration/teleoperators/so_leader/so101_leader.json`
 
 # 5. テレオペ
 
@@ -301,7 +293,7 @@ lerobot-teleoperate \
 起動した瞬間に、フォロワーはリーダーと同じ姿勢へ一気に動きます。起動前に、2 本を同じ姿勢にしておきます。また、Ctrl+C で止めるとフォロワーのサーボの力が抜けて、腕が自重で倒れます。止める前に折りたたんだ姿勢に戻しておきます。
 :::
 
-![テレオペ（カメラなし）](TODO: so101_teleop.gif をアップロードした URL)
+冒頭の GIF が、カメラなしのテレオペの様子です。
 
 約 3 分（195.8 秒）動かしたときの、制御ループの記録です（Ctrl+C で止めたときに表示されます）。
 
@@ -312,11 +304,9 @@ lerobot-teleoperate \
 | 1 回の処理時間 | 平均 2.5ms、最大 8.7ms |
 | 処理が 16.7ms を超えた回数 | 0 回 |
 
-処理の内訳は、フォロワーの状態の読み取りが平均 1.16ms、リーダーの読み取りが 1.12ms、フォロワーへの指令が 0.14ms でした。母艦の CPU には十分な余裕があります。
+処理の内訳は、フォロワーの状態の読み取りが平均 1.16ms、リーダーの読み取りが 1.12ms、フォロワーへの指令が 0.14ms でした。PC の CPU には十分な余裕があります。
 
 2 本を同じ姿勢（真上にまっすぐ伸ばす）にして横と正面から見比べ、関節の角度にずれがないことも確認しました。
-
-<!-- TODO: 2 本を真上に伸ばした写真（IMG_3012〜3017 から選ぶ） -->
 
 ## カメラあり
 
@@ -362,7 +352,7 @@ lerobot-teleoperate \
     --display_data=true
 ```
 
-<!-- TODO: Rerun の画面（ぼかし済み） -->
+![カメラを付けて最初に試し撮りしたときの正面カメラ（左上は経過時間）。このあと、マットと容器が入る向きに直した](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/4472357/04a883e6-398c-493c-8fa6-4e939afee405.jpeg)
 
 約 3 分（175.7 秒）動かして、周期は 59.48Hz とカメラなしと同じでした。1 回の処理時間は平均 4.0ms（カメラなしは 2.5ms）に増えましたが、16.7ms には十分収まっています。
 
@@ -385,8 +375,6 @@ Rerun はメモリの使用量が上限（1GB）に達すると、古い履歴�
 - 正面のカメラは、フォロワー・容器・マットの手前側が入る向きにしました。これ以上は引けなかったので、サイコロを置く範囲を画面の中に寄せました
 - 机の配置、照明、背景、置く物は、収録から評価まで変えないようにしました
 
-<!-- TODO: カメラ配置の写真、手首と正面のカメラの映像（test_ep0_front.jpg / test_ep0_wrist.jpg） -->
-
 ## 収録する
 
 ```bash
@@ -399,7 +387,7 @@ lerobot-record \
     --teleop.port="$SO101_LEADER_PORT" \
     --teleop.id=so101_leader \
     --dataset.repo_id=local/so101_dice_box \
-    --dataset.root=/mnt/ai/cache/huggingface/lerobot/local/so101_dice_box \
+    --dataset.root=$AI_ROOT/cache/huggingface/lerobot/local/so101_dice_box \
     --dataset.push_to_hub=false \
     --dataset.single_task="Pick up the die and place it in the box" \
     --dataset.num_episodes=10 \
@@ -450,7 +438,7 @@ lerobot-record \
 ```bash
 lerobot-train \
     --dataset.repo_id=local/so101_dice_box \
-    --dataset.root=/mnt/ai/cache/huggingface/lerobot/local/so101_dice_box \
+    --dataset.root=$AI_ROOT/cache/huggingface/lerobot/local/so101_dice_box \
     --dataset.episodes="[0,1,2,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]" \
     --policy.type=act \
     --policy.device=cuda \
@@ -477,11 +465,11 @@ lerobot-train \
 
 GPU の使用状況は、学習と並べて `nvidia-smi` で 5 秒ごとに CSV に記録しました。12GB のうち約半分しか使っていないので、バッチサイズを増やす余地はあります。
 
-![ACT の学習の loss](TODO: act_loss.png をアップロードした URL)
+![ACT の学習の loss](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/4472357/29271fc9-70df-43c2-a804-4a75edb3ff6c.png)
 
 loss は最初の 2,000 ステップで大きく下がり、その後はゆっくり下がり続けました。20,000 ステップの時点でも、まだ少しずつ下がっています。ただし、loss が下がることと、実機でつかめることは別の話でした（「8. 評価」）。
 
-![ACT の学習中の GPU](TODO: act_gpu.png をアップロードした URL)
+![ACT の学習中の GPU](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/4472357/b7513eb0-03b0-4e7c-afad-cacce87c0e26.png)
 
 学習中はほぼずっと、利用率 95〜100%、消費電力 180W 台でした。ときどき一瞬下がっているのは、データの読み込みやチェックポイントの保存のタイミングと考えられます。メモリは 5.5〜6.5GB で、上限の 12GB まではまだ余裕があります。
 
@@ -519,8 +507,6 @@ lerobot-rollout \
 
 推論は 1 回 約 21ms（最初の 1 回だけ 226ms）、周期は 29.78Hz で、GPU のメモリは 1.73GB でした。推論の速さは問題になっていません。
 
-<!-- TODO: 失敗例の動画（サイコロの上で止まる様子） -->
-
 ## つかめなかった原因の候補
 
 - **お手本の迷い**: お手本でもサイコロの上で迷う時間が長く、方策が「上で迷う」動きまで真似した可能性がある
@@ -556,16 +542,16 @@ lerobot-rollout \
 | 結果の測り方 | 位置の誤差（cm） | 実機での成功率 |
 | 結果 | 位置の誤差 1.54cm | 成功 0 / 2 回 |
 
-<!--
-前回の未解決: 土台の高さ修正後の再学習で、位置誤差が最終 1.54cm に悪化（修正前 0.77cm）。200 回目ごろに罰則が強まった後に悪化。原因は未特定。
-「強化学習は報酬の設計に結果が左右される」例として本文で触れるか決める。触れない場合はこのコメントを消す。
--->
 
 シミュレーションでは、データはいくらでも作れる代わりに、報酬の設計に結果が大きく左右されました。実機の模倣学習では、報酬を考える必要はない代わりに、**お手本の質と量がそのまま結果に出ます**。そしてそのお手本は、人が 1 回ずつ手で作るしかありません。
 
-20 回の収録でも、置き直しを含めると手間は大きく、50 回、100 回と増やすのは現実的ではありません。シミュレーションでお手本を自動で作り、実機のお手本と混ぜて学習できれば、両方の良いところを取れるはずです。これを次の記事で試します。
+20 回の収録でも、置き直しを含めると手間は大きく、50 回、100 回と増やすのは現実的ではありません。シミュレーションでお手本を自動で作り、実機のお手本と混ぜて学習できれば、両方の良いところを取れるはずです。[次の記事](https://qiita.com/k1nos/items/70ec1c1c95a8d37da012)では、その第一歩として、実機そっくりのシミュレーションを作り、そこで計算した動きで実機にサイコロを入れさせました。
 
 # 11. 今後
+
+:::note info
+**追記（2026-12-13）**: その後、正面カメラを机の右側に置き直し、マットの 7 か所に印を付けて、今のカメラで 21 回のお手本を撮り直しました。そのお手本で同じ ACT を 5 万ステップ学習させ、マットの 5 か所に 1 回ずつ置いて試すと、5 回中 3 回、サイコロを容器に入れられました。お手本の撮り方やカメラの置き方で、結果が大きく変わることがわかりました。シミュレーションで作った動きで実機を動かした話は[次の記事](https://qiita.com/k1nos/items/70ec1c1c95a8d37da012)に、撮り直したお手本での学習の詳しい話は、今後の記事で書きます。
+:::
 
 - 迷いのない短いお手本を増やして、ACT で再挑戦する
 - Isaac Lab で同じ課題を作り、お手本をシミュレーションで自動で作る。実機のお手本と混ぜて学習する
