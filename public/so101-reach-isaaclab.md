@@ -39,7 +39,9 @@ SO-101 は、Hugging Face の LeRobot で広く使われている低価格のロ
 | メモリ | 31 GB |
 | GPU | GeForce RTX 4070（12 GB） |
 | ドライバ | 595.99.02（CUDA 13.2） |
-| 作業場所 | `/mnt/ai/robotics`（OS とは別のディスク） |
+| 作業場所 | `$AI_ROOT/robotics`（OS とは別のディスク） |
+
+コマンド中の `$AI_ROOT` は、AI 関係のプロジェクトをまとめた作業フォルダです。自分の環境に合わせて置き換えてください（例: `export AI_ROOT=/path/to/ai`）。
 
 試した組み合わせは次の 2 つです。
 
@@ -62,10 +64,10 @@ RTX 4070（12 GB）は、最新の Isaac Sim の最低要件（RTX 4080、16 GB�
 ### 導入
 
 ```bash
-mkdir -p /mnt/ai/robotics && cd /mnt/ai/robotics
+mkdir -p $AI_ROOT/robotics && cd $AI_ROOT/robotics
 git clone https://github.com/MuammerBay/isaac_so_arm101.git
 cd isaac_so_arm101
-export UV_CACHE_DIR=/mnt/ai/.uv-cache
+export UV_CACHE_DIR=$AI_ROOT/.uv-cache
 uv sync
 ```
 
@@ -137,7 +139,7 @@ Isaac Sim は同じ PC に何個でも入れられますが、**ドライバは 
 
 ```bash
 nvidia-smi --query-gpu=timestamp,power.draw,utilization.gpu,memory.used \
-  --format=csv -l 1 > /mnt/ai/robotics/gpu_log_$(date +%H%M%S).csv
+  --format=csv -l 1 > $AI_ROOT/robotics/gpu_log_$(date +%H%M%S).csv
 ```
 
 ## 第 2 部：Isaac Lab 3.0 に移す
@@ -155,7 +157,7 @@ Isaac Lab 3.0.0 を調べると、SO-101 がすでに入っていました。
 ### 導入
 
 ```bash
-cd /mnt/ai/robotics
+cd $AI_ROOT/robotics
 git clone https://github.com/isaac-sim/IsaacLab.git --branch v3.0.0 IsaacLab-3.0.0
 cd IsaacLab-3.0.0
 git switch -c so101-reach
@@ -329,7 +331,9 @@ GPU 利用率はどちらも 50% 前後で、RTX 4070 を使い切れていま�
                  rot=(0.0, 0.0, 2**-0.5, 2**-0.5),  # +90 deg about Z (xyzw)
 ```
 
-土台は固定されているので、浮いていても学習は成り立ちます。目標の範囲は土台の座標で決まるため、アームと目標の位置関係も変わりません。ただし、台との高さ関係は変わるので、修正後に学習し直すと数値は少し変わる可能性があります。**修正後の設定での再学習は未確認です。**
+土台は固定されているので、浮いていても学習は成り立ちます。目標の範囲は土台の座標で決まるため、アームと目標の位置関係も変わりません。ただし、台との高さ関係は変わるので、修正後に学習し直すと数値は少し変わる可能性があります。
+
+**追記（2026-12-15）**: 修正後の設定で学習し直しました（2026-11-25、同じ 4096 環境 × 1000 回、画面なし）。学習時間は 8 分 19 秒、位置の誤差は最終 1.54 cm、最小 0.61 cm（125 回目）で、修正前（最終 0.77 cm、最小 0.48 cm）より悪くなりました。画面で再生すると、土台は台の上面に接していて、アームの動きにもおかしなところはありません。誤差は 125 回目ごろに最小になったあと、1.5 cm 前後まで上がって横ばいになりました。学習の途中で「動きの急さ」への罰則が強まる設定が効いている可能性がありますが、原因はまだ切り分けていません。
 
 ## まとめ
 
@@ -343,6 +347,11 @@ GPU 利用率はどちらも 50% 前後で、RTX 4070 を使い切れていま�
 - 実機に向けて、モーターの硬さや摩擦を学習のたびに変える（ドメインランダマイゼーション）
 - 同じ環境で Franka の Reach も学習し、5 軸と 7 軸を比べる
 - 物理エンジンを Newton（`physics=newton_mjwarp`）に変えて比べる
+
+## 続編
+
+- [9 本目：ついに実機を導入：SO-101（組み立て済み）を RTX 4070 + LeRobot で模倣学習させるまで](https://qiita.com/k1nos/items/722dda02b936772e78da)
+- [10 本目：実機そっくりのシミュレーションで作った動きで、SO-101 にサイコロをつかませるまで](https://qiita.com/k1nos/items/70ec1c1c95a8d37da012)
 
 ## 参考
 
